@@ -10,6 +10,15 @@ const editingId = ref(null)
 const emptyForm = () => ({ name: '', species: '', watering_interval_days: 7, notes: '' })
 const form = ref(emptyForm())
 
+const expandedPlantId = ref(null)
+const wateringLogs = ref({})
+const todayLocal = () => new Date().toLocaleDateString('en-CA')
+const emptyWateringForm = () => ({ watered_on: todayLocal(), amount_ml: 250, notes: '' })
+const wateringForm = ref(emptyWateringForm())
+const wateringErrors = ref({})
+const wateringSuccess = ref('')
+const wateringLoading = ref(false)
+
 async function load() {
   const { data } = await api.get('/plants')
   plants.value = data
@@ -45,7 +54,45 @@ function cancel() {
 async function remove(p) {
   if (!confirm(`Hapus ${p.name}?`)) return
   await api.delete(`/plants/${p.id}`)
+  if (expandedPlantId.value === p.id) expandedPlantId.value = null
   await load()
+}
+
+async function fetchWaterings(plantId) {
+  const { data } = await api.get(`/plants/${plantId}/waterings`)
+  wateringLogs.value = { ...wateringLogs.value, [plantId]: data }
+}
+
+async function toggleWaterings(p) {
+  wateringErrors.value = {}
+  wateringSuccess.value = ''
+  if (expandedPlantId.value === p.id) {
+    expandedPlantId.value = null
+    return
+  }
+  expandedPlantId.value = p.id
+  wateringForm.value = emptyWateringForm()
+  await fetchWaterings(p.id)
+}
+
+async function submitWatering(p) {
+  wateringErrors.value = {}
+  wateringSuccess.value = ''
+  wateringLoading.value = true
+  try {
+    const { data } = await api.post(`/plants/${p.id}/waterings`, wateringForm.value)
+    wateringSuccess.value = `Penyiraman tercatat! Jadwal siram berikutnya: ${data.next_watering_date}`
+    wateringForm.value = emptyWateringForm()
+    await fetchWaterings(p.id)
+  } catch (e) {
+    if (e.response?.status === 422) {
+      wateringErrors.value = e.response.data.errors || {}
+    } else {
+      wateringErrors.value = { general: ['Gagal menyimpan catatan penyiraman.'] }
+    }
+  } finally {
+    wateringLoading.value = false
+  }
 }
 
 async function logout() {
@@ -157,8 +204,66 @@ onMounted(load)
             </div>
 
             <div class="plant-card-actions">
+              <button
+                type="button"
+                class="btn-water"
+                :class="{ active: expandedPlantId === p.id }"
+                @click="toggleWaterings(p)"
+              >
+                💧 Siram
+              </button>
               <button class="btn-edit" @click="edit(p)">✏️ Edit</button>
               <button class="btn-delete" @click="remove(p)">🗑 Hapus</button>
+            </div>
+
+            <!-- Panel Riwayat & Pencatatan Penyiraman -->
+            <div v-if="expandedPlantId === p.id" class="watering-panel">
+              <h4 class="watering-title">💧 Catat Penyiraman</h4>
+
+              <form class="watering-form" @submit.prevent="submitWatering(p)">
+                <div class="watering-grid">
+                  <div class="field">
+                    <label>Tanggal Siram</label>
+                    <input v-model="wateringForm.watered_on" type="date" required />
+                    <small v-if="wateringErrors.watered_on" class="err">⚠ {{ wateringErrors.watered_on[0] }}</small>
+                  </div>
+                  <div class="field">
+                    <label>Volume (ml)</label>
+                    <input v-model.number="wateringForm.amount_ml" type="number" min="1" required />
+                    <small v-if="wateringErrors.amount_ml" class="err">⚠ {{ wateringErrors.amount_ml[0] }}</small>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label>Catatan (opsional)</label>
+                  <input v-model="wateringForm.notes" placeholder="cth. Tanah agak kering" />
+                  <small v-if="wateringErrors.notes" class="err">⚠ {{ wateringErrors.notes[0] }}</small>
+                </div>
+
+                <div v-if="wateringErrors.general" class="err">⚠ {{ wateringErrors.general[0] }}</div>
+                <div v-if="wateringSuccess" class="watering-success">✅ {{ wateringSuccess }}</div>
+
+                <button type="submit" class="btn-water-submit" :disabled="wateringLoading">
+                  {{ wateringLoading ? 'Menyimpan...' : '💧 Catat Siram' }}
+                </button>
+              </form>
+
+              <div class="watering-history">
+                <h5>Riwayat Penyiraman ({{ (wateringLogs[p.id] || []).length }})</h5>
+                <p v-if="!(wateringLogs[p.id] || []).length" class="watering-empty">
+                  Belum ada riwayat penyiraman.
+                </p>
+                <ul v-else class="watering-list">
+                  <li v-for="log in wateringLogs[p.id]" :key="log.id" class="watering-item">
+                    <div class="watering-item-top">
+                      <strong>{{ log.watered_on }}</strong>
+                      <span class="watering-ml">{{ log.amount_ml }} ml</span>
+                    </div>
+                    <p v-if="log.notes" class="watering-item-notes">{{ log.notes }}</p>
+                    <span class="watering-next">Jadwal berikutnya: {{ log.next_watering_date }}</span>
+                  </li>
+                </ul>
+              </div>
             </div>
           </div>
         </div>
@@ -494,5 +599,121 @@ onMounted(load)
   display: flex;
   align-items: center;
   gap: .3rem;
+}
+
+/* ---- Watering Button & Panel ---- */
+.btn-water {
+  flex: 1;
+  background: #e8f5e9;
+  color: #1e5c39;
+  border: none;
+  padding: .5rem .75rem;
+  border-radius: 7px;
+  font-weight: 600;
+  font-size: .85rem;
+  cursor: pointer;
+  transition: background .15s, color .15s, transform .15s;
+}
+.btn-water:hover,
+.btn-water.active {
+  background: #2d7a4f;
+  color: #fff;
+  transform: translateY(-1px);
+}
+.watering-panel {
+  border-top: 1.5px solid #e1efe7;
+  background: #f9fcfa;
+  padding: 1rem 1.25rem 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: .85rem;
+}
+.watering-title {
+  font-size: .92rem;
+  font-weight: 700;
+  color: #1b2e23;
+}
+.watering-form {
+  display: flex;
+  flex-direction: column;
+  gap: .65rem;
+}
+.watering-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: .6rem;
+}
+.watering-success {
+  background: #d4edda;
+  border: 1px solid #a3cfbb;
+  color: #14532d;
+  border-radius: 7px;
+  padding: .5rem .7rem;
+  font-size: .8rem;
+  font-weight: 600;
+}
+.btn-water-submit {
+  background: linear-gradient(135deg, #1e5c39, #2d7a4f);
+  color: #fff;
+  border: none;
+  padding: .55rem .9rem;
+  border-radius: 8px;
+  font-weight: 700;
+  font-size: .85rem;
+  cursor: pointer;
+}
+.btn-water-submit:disabled {
+  opacity: .6;
+  cursor: not-allowed;
+}
+.watering-history h5 {
+  font-size: .82rem;
+  color: #355242;
+  margin-bottom: .45rem;
+}
+.watering-empty {
+  font-size: .8rem;
+  color: #6b8577;
+}
+.watering-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+}
+.watering-item {
+  background: #fff;
+  border: 1px solid #dcebe2;
+  border-radius: 8px;
+  padding: .55rem .75rem;
+  font-size: .82rem;
+}
+.watering-item-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: #1b2e23;
+}
+.watering-ml {
+  background: #e3f2fd;
+  color: #1565c0;
+  font-weight: 700;
+  font-size: .75rem;
+  padding: .12rem .5rem;
+  border-radius: 9999px;
+}
+.watering-item-notes {
+  color: #5a7566;
+  font-size: .78rem;
+  margin-top: .2rem;
+}
+.watering-next {
+  display: inline-block;
+  margin-top: .25rem;
+  font-size: .74rem;
+  color: #1e5c39;
+  font-weight: 600;
 }
 </style>
