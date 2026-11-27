@@ -1,0 +1,246 @@
+openapi: 3.0.3
+info:
+  title: Plant Collection — Watering Log API
+  version: 1.0.0
+  description: >
+    Kontrak API untuk fitur pencatatan dan riwayat penyiraman tanaman (Plant Watering Log)
+    termasuk penegakan aturan bisnis anti-overwatering (jeda minimal separuh interval siram).
+
+servers:
+  - url: http://localhost/api
+    description: Docker Compose Frontend Nginx Reverse Proxy
+  - url: http://localhost:8000/api
+    description: Backend FrankenPHP Direct
+
+security:
+  - bearerAuth: []
+
+paths:
+  /plants/{plant}/waterings:
+    parameters:
+      - name: plant
+        in: path
+        required: true
+        description: ID tanaman di tabel plants
+        schema:
+          type: integer
+          minimum: 1
+          example: 1
+
+    get:
+      summary: Ambil daftar riwayat penyiraman tanaman
+      operationId: listPlantWaterings
+      tags:
+        - Watering Logs
+      responses:
+        '200':
+          description: Daftar riwayat penyiraman terurut dari tanggal terbaru
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WateringLog'
+              example:
+                - id: 10
+                  plant_id: 1
+                  user_id: 1
+                  watered_on: '2026-11-27'
+                  amount_ml: 250
+                  notes: Siram pagi hari
+                  next_watering_date: '2026-12-04'
+                  created_at: '2026-11-27T07:30:00.000000Z'
+                  updated_at: '2026-11-27T07:30:00.000000Z'
+        '401':
+          description: Tidak terautentikasi (Bearer token tidak ada atau tidak valid)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnauthorizedError'
+        '404':
+          description: Tanaman dengan ID tersebut tidak ditemukan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotFoundError'
+
+    post:
+      summary: Catat penyiraman baru untuk tanaman
+      operationId: storePlantWatering
+      tags:
+        - Watering Logs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWateringLogRequest'
+            example:
+              watered_on: '2026-11-27'
+              amount_ml: 250
+              notes: Siram pagi hari
+      responses:
+        '201':
+          description: Log penyiraman berhasil disimpan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WateringLog'
+              example:
+                id: 10
+                plant_id: 1
+                user_id: 1
+                watered_on: '2026-11-27'
+                amount_ml: 250
+                notes: Siram pagi hari
+                next_watering_date: '2026-12-04'
+                created_at: '2026-11-27T07:30:00.000000Z'
+                updated_at: '2026-11-27T07:30:00.000000Z'
+        '401':
+          description: Tidak terautentikasi (Bearer token tidak ada atau tidak valid)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnauthorizedError'
+        '404':
+          description: Tanaman dengan ID tersebut tidak ditemukan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotFoundError'
+        '422':
+          description: >
+            Validasi gagal atau melanggar aturan bisnis anti-overwatering
+            (jeda minimal ceil(watering_interval_days / 2) hari sejak penyiraman terakhir,
+            tanggal masa depan, duplikat tanggal, atau amount_ml di luar 50-5000 ml).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+              examples:
+                antiOverwatering:
+                  summary: Ditolak aturan bisnis anti-overwatering (AC-2)
+                  value:
+                    message: The given data was invalid.
+                    errors:
+                      watered_on:
+                        - 'Tanaman baru dapat disiram kembali paling cepat pada 2026-11-24 (jeda minimal 4 hari).'
+                invalidAmountAndFutureDate:
+                  summary: Ditolak tanggal masa depan / volume air tidak valid (AC-3)
+                  value:
+                    message: The given data was invalid.
+                    errors:
+                      watered_on:
+                        - 'The watered on field must be a date before or equal to today.'
+                      amount_ml:
+                        - 'The amount ml field must be at least 50.'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Sanctum
+
+  schemas:
+    CreateWateringLogRequest:
+      type: object
+      required:
+        - watered_on
+        - amount_ml
+      properties:
+        watered_on:
+          type: string
+          format: date
+          description: Tanggal penyiraman (YYYY-MM-DD, maksimal hari ini)
+          example: '2026-11-27'
+        amount_ml:
+          type: integer
+          minimum: 50
+          maximum: 5000
+          description: Volume air dalam mililiter (50 s.d. 5000 ml)
+          example: 250
+        notes:
+          type: string
+          nullable: true
+          maxLength: 255
+          description: Catatan opsional kondisi tanaman saat disiram
+          example: Siram pagi hari
+
+    WateringLog:
+      type: object
+      required:
+        - id
+        - plant_id
+        - user_id
+        - watered_on
+        - amount_ml
+        - next_watering_date
+      properties:
+        id:
+          type: integer
+          example: 10
+        plant_id:
+          type: integer
+          example: 1
+        user_id:
+          type: integer
+          example: 1
+        watered_on:
+          type: string
+          format: date
+          example: '2026-11-27'
+        amount_ml:
+          type: integer
+          minimum: 50
+          maximum: 5000
+          example: 250
+        notes:
+          type: string
+          nullable: true
+          example: Siram pagi hari
+        next_watering_date:
+          type: string
+          format: date
+          description: Jadwal siram berikutnya (watered_on + watering_interval_days)
+          example: '2026-12-04'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ValidationError:
+      type: object
+      required:
+        - message
+        - errors
+      properties:
+        message:
+          type: string
+          example: The given data was invalid.
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+
+    UnauthorizedError:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+          example: Unauthenticated.
+
+    NotFoundError:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+          example: No query results for model [App\Models\Plant] 999999
