@@ -1,20 +1,36 @@
 # Build output (never commit or include in image)
 dist/
+dist-ssr/
 
 # Dependencies (reinstalled fresh inside the builder stage)
 node_modules/
 
-# Local environment
+# Local environment & secrets
 .env
 .env.*
 !.env.example
+*.pem
+*.key
 
 # Git
 .git/
 .gitignore
+.gitattributes
+
+# Tests & QA files
+tests/
+__tests__/
+*.test.*
+*.spec.*
+coverage/
+cypress/
+playwright/
+vitest.config.*
+playwright.config.*
 
 # Editor & OS
 .vscode/
+.idea/
 .DS_Store
 Thumbs.db
 
@@ -22,8 +38,7 @@ Thumbs.db
 Dockerfile
 .dockerignore
 
-# CI
+# CI & Docs
 .github/
-
-# Docs
 README.md
+*.md

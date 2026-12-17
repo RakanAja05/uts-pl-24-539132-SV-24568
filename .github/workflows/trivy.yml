@@ -1,0 +1,74 @@
+# =============================================================================
+# .github/workflows/trivy.yml — Automated Security Scanning with Trivy
+# Plant Collection — P12 Security Hardening
+#
+# Triggers:
+#   - push (every push to catch new vulnerabilities, secrets, or misconfigs)
+#   - schedule (weekly every Monday 02:00 UTC to detect newly disclosed CVEs)
+#   - workflow_dispatch (manual on-demand scan)
+# =============================================================================
+
+name: Trivy Security Scan
+
+on:
+  push:
+    branches: ["**"]
+  schedule:
+    # Weekly scan: every Monday at 02:00 UTC (09:00 WIB)
+    - cron: "0 2 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trivy-fs-scan:
+    name: "🛡️ Trivy Filesystem Scan (Repo, Secrets & Misconfig)"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Trivy filesystem vulnerability, secret & config scan
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          scanners: "vuln,secret,misconfig"
+          format: "table"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: true
+          exit-code: "1"
+
+  trivy-image-scan:
+    name: "🐳 Trivy Container Image Scan (Backend & Frontend)"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build backend Docker image
+        run: docker build -t plant-collection-backend:scan ./backend
+
+      - name: Scan backend Docker image with Trivy
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          image-ref: "plant-collection-backend:scan"
+          format: "table"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Build frontend Docker image
+        run: docker build --build-arg VITE_API_URL=/api -t plant-collection-frontend:scan ./frontend
+
+      - name: Scan frontend Docker image with Trivy
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          image-ref: "plant-collection-frontend:scan"
+          format: "table"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: true
+          exit-code: "1"

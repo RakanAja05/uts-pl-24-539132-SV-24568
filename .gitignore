@@ -1,6 +1,22 @@
+# Environment & Secrets (NEVER commit real secrets)
 .env
 /.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Dependencies
 node_modules/
 vendor/
+
+# Runtime & temporary files
+backend/storage/framework/prometheus_metrics.json
+*.log
+
+# OS & Build Artifacts
 .DS_Store
+Thumbs.db
 report_build/

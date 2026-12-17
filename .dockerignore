@@ -1,0 +1,50 @@
+# =============================================================================
+# .dockerignore — Root Monorepo
+# Prevents secrets, git metadata, dependencies, and test files from entering
+# any Docker build context.
+# =============================================================================
+
+# Git metadata
+.git
+.git/
+.gitignore
+.gitattributes
+.github/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+
+# Dependencies
+node_modules/
+**/node_modules/
+vendor/
+**/vendor/
+
+# Tests & QA artifacts
+tests/
+**/tests/
+**/__tests__/
+**/*.test.*
+**/*.spec.*
+**/phpunit.xml
+**/.phpunit.result.cache
+**/coverage/
+cypress/
+playwright/
+postman_collection.json
+
+# Docs, reports & local artifacts
+report_build/
+*.md
+*.pdf
+*.docx
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

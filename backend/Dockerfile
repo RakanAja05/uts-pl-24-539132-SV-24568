@@ -1,39 +1,19 @@
 # =============================================================================
-# Backend Dockerfile — FrankenPHP (Nilai Tambahan +10)
-# Base: dunglas/frankenphp:1-php8.3-alpine
+# Backend Dockerfile — Hardened Multi-Stage FrankenPHP (PHP 8.4 Alpine)
+# Stage 1 (vendor)  : Install production Composer dependencies
+# Stage 2 (runtime) : Minimal runtime without git/unzip/composer, non-root USER
 # =============================================================================
 
-FROM dunglas/frankenphp:1-php8.4-alpine
-
-LABEL maintainer="Plant Collection API"
-LABEL description="Laravel 13 API served by FrankenPHP (PHP 8.4)"
+# ── Stage 1: Dependency Builder ───────────────────────────────────────────────
+FROM dunglas/frankenphp:1.14.1-php8.4-alpine AS vendor
 
 WORKDIR /app
 
-# ── System dependencies ───────────────────────────────────────────────────────
-RUN apk add --no-cache \
-        git \
-        curl \
-        unzip \
-        bash \
-        netcat-openbsd
+RUN apk add --no-cache git unzip \
+    && install-php-extensions intl zip bcmath pdo_mysql
 
-# ── PHP extensions ────────────────────────────────────────────────────────────
-# install-php-extensions is pre-bundled in the FrankenPHP image
-RUN install-php-extensions \
-        pdo_mysql \
-        intl \
-        zip \
-        opcache \
-        pcntl \
-        bcmath
+COPY --from=composer:2.8.12 /usr/bin/composer /usr/bin/composer
 
-# ── Composer (copy binary from official Composer image) ───────────────────────
-COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
-
-# ── Layer cache: dependency files FIRST (before app code) ─────────────────────
-# This ensures "composer install" is re-run ONLY when composer.json/lock changes,
-# not on every source-code change.
 COPY composer.json composer.lock ./
 
 RUN composer install \
@@ -43,20 +23,44 @@ RUN composer install \
         --no-interaction \
         --prefer-dist
 
-# ── Application code ──────────────────────────────────────────────────────────
-COPY . .
+# ── Stage 2: Hardened Runtime ─────────────────────────────────────────────────
+FROM dunglas/frankenphp:1.14.1-php8.4-alpine AS runtime
 
-# Create a blank .env so artisan doesn't throw "file not found" errors;
-# real config comes from Docker environment variables at runtime.
-RUN touch .env
+LABEL maintainer="Plant Collection API"
+LABEL description="Laravel 13 API served by FrankenPHP (PHP 8.4, hardened non-root)"
 
-# Storage & cache directories must be writable by the web server process
-RUN chown -R www-data:www-data /app \
-    && chmod -R 755 /app/storage /app/bootstrap/cache
+WORKDIR /app
 
-# ── Entrypoint ────────────────────────────────────────────────────────────────
-COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+# Upgrade OS packages to patch known CVEs, then install only minimal runtime utilities
+RUN apk upgrade --no-cache \
+    && apk add --no-cache \
+        curl \
+        netcat-openbsd \
+    && install-php-extensions \
+        pdo_mysql \
+        intl \
+        zip \
+        opcache \
+        pcntl \
+        bcmath \
+    && mkdir -p /data/caddy /config/caddy /app/storage/framework/cache \
+        /app/storage/framework/sessions /app/storage/framework/views \
+        /app/storage/logs /app/bootstrap/cache \
+    && chown -R www-data:www-data /app /data/caddy /config/caddy
+
+# Copy vendor and application code directly with non-root ownership
+COPY --chown=www-data:www-data --from=vendor /app/vendor ./vendor
+COPY --chown=www-data:www-data . .
+
+# Create blank .env owned by www-data for artisan runtime compatibility
+RUN touch /app/.env \
+    && chown -R www-data:www-data /app/.env /app/storage /app/bootstrap/cache \
+    && chmod -R 775 /app/storage /app/bootstrap/cache
+
+# Entrypoint script (readable & executable by non-root user)
+COPY --chown=www-data:www-data --chmod=755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+
+USER www-data
 
 EXPOSE 8000
 

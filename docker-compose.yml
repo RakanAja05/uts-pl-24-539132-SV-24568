@@ -1,24 +1,24 @@
 # =============================================================================
-# docker-compose.yml — Plant Collection (root of monorepo)
+# docker-compose.yml — Plant Collection (Hardened Configuration)
 # Run with: docker compose up -d --build
 #
 # Services:
-#   db            → MySQL 8.0  (named volume, data persists across restarts)
-#   backend       → FrankenPHP / Laravel 13 (depends on db being healthy)
-#   frontend      → Nginx 1.27 serving Vue SPA + /api reverse proxy to backend
-#   prometheus    → Prometheus v2.53.0 (Monitoring & Alerting server)
-#   grafana       → Grafana v11.1.0 (Metrics visualization & dashboards)
-#   cadvisor      → cAdvisor v0.49.1 (Container resource & performance metrics)
-#   node-exporter → Node Exporter v1.8.1 (Host hardware & OS metrics)
+#   db            → MySQL 8.0.46 (pinned, internal only, named volume)
+#   backend       → FrankenPHP / Laravel 13 (non-root www-data, internal only)
+#   frontend      → Nginx 1.30.9 (non-root nginx :8080, single public entrypoint)
+#   prometheus    → Prometheus v2.53.0 (internal only, scraped by Grafana)
+#   grafana       → Grafana v11.1.0 (loopback 127.0.0.1:3000, auth required)
+#   cadvisor      → cAdvisor v0.49.1 (internal only, scraped by Prometheus)
+#   node-exporter → Node Exporter v1.8.1 (internal only, scraped by Prometheus)
 #
 # All credentials and secrets are read from the .env file in this directory.
 # =============================================================================
 
 services:
 
-  # ── Database ──────────────────────────────────────────────────────────────
+  # ── Database (Internal Only — no host port exposed) ───────────────────────
   db:
-    image: mysql:8.0
+    image: mysql:8.0.46
     container_name: plant_db
     restart: unless-stopped
     environment:
@@ -27,7 +27,6 @@ services:
       MYSQL_PASSWORD:      ${DB_PASSWORD}
       MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
     volumes:
-      # Named volume: data persists even after "docker compose down"
       - db_data:/var/lib/mysql
     networks:
       - plant_network
@@ -43,7 +42,7 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # ── Backend (FrankenPHP + Laravel) ────────────────────────────────────────
+  # ── Backend (FrankenPHP + Laravel — Internal Only, proxied via frontend) ──
   backend:
     build:
       context: ./backend
@@ -78,9 +77,6 @@ services:
       LOG_CHANNEL: ${LOG_CHANNEL:-stderr}
       LOG_LEVEL:   ${LOG_LEVEL:-info}
       LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
-    ports:
-      # Expose backend directly for local API testing / Postman
-      - "${BACKEND_PORT:-8000}:8000"
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
       interval: 10s
@@ -98,19 +94,19 @@ services:
     networks:
       - plant_network
 
-  # ── Frontend (Nginx + Vue SPA) ────────────────────────────────────────────
+  # ── Frontend (Nginx Non-Root + Vue SPA — Single Public Entrypoint) ────────
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        # /api is a relative path — browser sends to frontend's Nginx,
-        # which reverse-proxies to http://backend:8000 (Docker service name)
         VITE_API_URL: /api
     container_name: plant_frontend
     restart: unless-stopped
     ports:
-      - "${FRONTEND_PORT:-80}:80"
+      # Retained: single public HTTP entrypoint for SPA & /api reverse proxy.
+      # Container listens on unprivileged port 8080 as non-root user "nginx".
+      - "${FRONTEND_PORT:-80}:8080"
     depends_on:
       - backend
     logging:
@@ -121,7 +117,7 @@ services:
     networks:
       - plant_network
 
-  # ── Prometheus (Metrics Collection & Alerting) ────────────────────────────
+  # ── Prometheus (Internal Only — no auth, queried internally by Grafana) ───
   prometheus:
     image: prom/prometheus:v2.53.0
     container_name: plant_prometheus
@@ -131,8 +127,6 @@ services:
       - "--storage.tsdb.path=/prometheus"
       - "--web.console.libraries=/usr/share/prometheus/console_libraries"
       - "--web.console.templates=/usr/share/prometheus/consoles"
-    ports:
-      - "9090:9090"
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./alerts.yml:/etc/prometheus/alerts.yml:ro
@@ -140,16 +134,17 @@ services:
     networks:
       - plant_network
 
-  # ── Grafana (Visualization & Dashboards) ───────────────────────────────────
+  # ── Grafana (Loopback Only — authenticated monitoring dashboard) ──────────
   grafana:
     image: grafana/grafana:11.1.0
     container_name: plant_grafana
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      # Retained (localhost-only): operator UI protected by login credentials.
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-RakanMonitoringP11!Strong}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD must be set in .env}
     volumes:
       - grafana_data:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
@@ -159,14 +154,12 @@ services:
     networks:
       - plant_network
 
-  # ── cAdvisor (Container Resource & Performance Metrics) ───────────────────
+  # ── cAdvisor (Internal Only — scraped by Prometheus via plant_network) ────
   cadvisor:
     image: gcr.io/cadvisor/cadvisor:v0.49.1
     container_name: plant_cadvisor
     restart: unless-stopped
     privileged: true
-    ports:
-      - "8081:8080"
     volumes:
       - /:/rootfs:ro
       - /var/run:/var/run:ro
@@ -177,13 +170,11 @@ services:
     networks:
       - plant_network
 
-  # ── Node Exporter (Host Hardware & OS Metrics) ────────────────────────────
+  # ── Node Exporter (Internal Only — scraped by Prometheus) ─────────────────
   node-exporter:
     image: prom/node-exporter:v1.8.1
     container_name: plant_node_exporter
     restart: unless-stopped
-    ports:
-      - "9100:9100"
     networks:
       - plant_network
 
