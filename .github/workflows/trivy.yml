@@ -31,7 +31,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Run Trivy filesystem vulnerability, secret & config scan
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: "fs"
           scan-ref: "."
@@ -53,7 +53,7 @@ jobs:
         run: docker build -t plant-collection-backend:scan ./backend
 
       - name: Scan backend Docker image with Trivy
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: "plant-collection-backend:scan"
           format: "table"
@@ -65,7 +65,7 @@ jobs:
         run: docker build --build-arg VITE_API_URL=/api -t plant-collection-frontend:scan ./frontend
 
       - name: Scan frontend Docker image with Trivy
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: "plant-collection-frontend:scan"
           format: "table"
